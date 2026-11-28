@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Instagram Downloader — Catvers Studio</title>
+<meta name="description" content="Download Instagram reels, videos, photos and stories — paste a link and download. By Catvers Studio.">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#0f0f12;color:#f5f5f5;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:24px 16px 48px}
+  .wrap{width:100%;max-width:640px}
+  header{text-align:center;margin:18px 0 22px}
+  h1{font-size:30px;line-height:1.2;background:linear-gradient(90deg,#feda75,#fa7e1e,#d62976,#962fbf,#4f5bd5);-webkit-background-clip:text;background-clip:text;color:transparent}
+  header p{color:#bdbdc7;margin-top:8px;font-size:15px}
+  .card{background:#1a1a20;border:1px solid #2c2c35;border-radius:16px;padding:18px}
+  label{display:block;font-size:13px;color:#bdbdc7;margin-bottom:8px}
+  .row{display:flex;gap:10px}
+  input{flex:1;min-width:0;background:#101014;border:1px solid #33333e;color:#fff;border-radius:10px;padding:13px 14px;font-size:15px;outline:none}
+  input:focus{border-color:#d62976}
+  button{background:linear-gradient(90deg,#d62976,#fa7e1e);color:#fff;border:0;border-radius:10px;padding:13px 18px;font-size:15px;font-weight:700;cursor:pointer;white-space:nowrap}
+  button:disabled{opacity:.6;cursor:wait}
+  .hint{font-size:13px;color:#9a9aa5;margin-top:10px;line-height:1.5}
+  #status{margin-top:14px;font-size:14px;line-height:1.6;min-height:22px;color:#e8e8ee}
+  #status.err{color:#ff9a9a}
+  #result{display:none;margin-top:16px}
+  #result video,#result img{width:100%;border-radius:12px;background:#000;max-height:70vh}
+  .actions{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+  .actions a,.actions button{flex:1;text-align:center;text-decoration:none}
+  .ghost{background:#26262e;border:1px solid #3a3a45;color:#fff}
+  .meta{font-size:13px;color:#9a9aa5;margin-top:10px;word-break:break-all;line-height:1.5}
+  footer{margin-top:28px;text-align:center;color:#8a8a95;font-size:13px;line-height:1.7}
+  footer a{color:#f0a6c0}
+  @media(max-width:480px){.row{flex-direction:column}button{width:100%}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Instagram Downloader</h1>
+    <p>Paste an Instagram reel, video or photo link — get the file to download.</p>
+    <p style="font-size:13px;color:#8a8a95">By Catvers Studio</p>
+  </header>
+
+  <div class="card">
+    <label for="url">Instagram link</label>
+    <div class="row">
+      <input id="url" type="url" placeholder="https://www.instagram.com/reel/..." autocomplete="off" spellcheck="false">
+      <button id="go" type="button">Download</button>
+    </div>
+    <p class="hint">Example: a public reel or post link from instagram.com — /p/, /reel/ or /reels/ all work. Private posts cannot be downloaded.</p>
+    <div id="status"></div>
+    <div id="result">
+      <video id="vid" controls playsinline style="display:none"></video>
+      <img id="img" alt="Instagram photo" style="display:none">
+      <div class="actions">
+        <button id="dl" type="button">Download file</button>
+        <a id="openOrig" class="ghost" href="#" target="_blank" rel="noopener" style="display:inline-block;padding:13px 18px;border-radius:10px">Open original</a>
+      </div>
+      <p class="meta" id="meta"></p>
+    </div>
+  </div>
+
+  <footer>
+    <p>How it works: your link is sent to Instagram's public embed page through a free proxy, the video/photo file inside it is found, and then it is downloaded to your device. No login, no account needed.</p>
+    <p>If a link does not work here, try it on <a href="https://igram.world/en2/" target="_blank" rel="noopener">igram.world</a>.</p>
+    <p>Only download content you have the right to save. Respect the creator.</p>
+  </footer>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const statusEl = $('status'), resultEl = $('result'), vidEl = $('vid'), imgEl = $('img');
+
+function setStatus(msg, isErr) {
+  statusEl.textContent = msg || '';
+  statusEl.className = isErr ? 'err' : '';
+}
+
+function shortcodeFromUrl(raw) {
+  try {
+    const u = new URL(raw.trim());
+    if (!/instagram\.com$/i.test(u.hostname) && !/\.instagram\.com$/i.test(u.hostname)) return null;
+    const m = u.pathname.match(/\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/);
+    return m ? m[2] : null;
+  } catch (e) { return null; }
+}
+
+function cleanUrl(s) {
+  return s.replace(/\\\//g, '/').replace(/\\u0026/g, '&').replace(/&amp;/g, '&');
+}
+
+function findMedia(html) {
+  // Video: look for a CDN mp4 URL inside the embed page.
+  const mp4s = [];
+  const re = /https:\\?\/\\?\/[a-z0-9.-]*cdninstagram\.com[^"'\\\s]*?\.mp4[^"'\\\s]*/gi;
+  let m;
+  while ((m = re.exec(html)) !== null) mp4s.push(cleanUrl(m[0]));
+  // Prefer the longest (highest quality) mp4, de-duplicated.
+  const uniq = [...new Set(mp4s)];
+  uniq.sort((a, b) => b.length - a.length);
+  // Poster image from og:image.
+  let poster = null;
+  const og = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)
+        || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
+  if (og) poster = cleanUrl(og[1]);
+  return { video: uniq[0] || null, poster };
+}
+
+async function fetchEmbed(shortcode) {
+  const embed = 'https://www.instagram.com/p/' + shortcode + '/embed/captioned/';
+  const proxies = [
+    'https://api.allorigins.win/raw?url=' + encodeURIComponent(embed),
+    'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(embed),
+  ];
+  let lastErr = null;
+  for (const url of proxies) {
+    try {
+      const r = await fetch(url, { headers: { 'Accept': 'text/html' } });
+      if (!r.ok) throw new Error('Proxy returned ' + r.status);
+      const html = await r.text();
+      if (!html || html.length < 1000) throw new Error('Empty response from proxy');
+      return html;
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('Could not reach Instagram');
+}
+
+let current = null;
+
+async function go() {
+  const raw = $('url').value;
+  const code = shortcodeFromUrl(raw);
+  if (!code) { setStatus('Please paste a valid Instagram link — instagram.com/p/..., /reel/... or /reels/...', true); return; }
+  resultEl.style.display = 'none';
+  vidEl.style.display = 'none'; imgEl.style.display = 'none';
+  vidEl.removeAttribute('src'); imgEl.removeAttribute('src');
+  current = null;
+  $('go').disabled = true;
+  setStatus('Fetching the post… please wait.');
+  try {
+    const html = await fetchEmbed(code);
+    const media = findMedia(html);
+    if (!media.video && !media.poster) {
+      throw new Error('No video or photo was found in this post. It may be private, removed, or a carousel.');
+    }
+    current = { ...media, shortcode: code, original: raw.trim() };
+    $('openOrig').href = raw.trim();
+    $('meta').textContent = (media.video ? 'Video found' : 'Photo found') + ' • @' + code;
+    if (media.video) {
+      vidEl.src = media.video;
+      vidEl.poster = media.poster || '';
+      vidEl.style.display = 'block';
+    } else {
+      imgEl.src = media.poster;
+      imgEl.style.display = 'block';
+    }
+    resultEl.style.display = 'block';
+    setStatus(media.video ? 'Ready — play it above, then tap Download file.' : 'Ready — tap Download file to save the photo.');
+  } catch (e) {
+    setStatus('Could not download this link: ' + e.message + ' Try again, or try the same link on igram.world.', true);
+  } finally {
+    $('go').disabled = false;
+  }
+}
+
+async function downloadCurrent() {
+  if (!current) return;
+  const fileUrl = current.video || current.poster;
+  const ext = current.video ? '.mp4' : '.jpg';
+  const name = 'instagram-' + current.shortcode + ext;
+  $('dl').disabled = true;
+  setStatus('Downloading…');
+  try {
+    // Try the direct file first, then through the proxy as a blob.
+    let blob = null;
+    try {
+      const r = await fetch(fileUrl, { mode: 'cors' });
+      if (r.ok) blob = await r.blob();
+    } catch (e) { /* fall through to proxy */ }
+    if (!blob) {
+      const r = await fetch('https://api.allorigins.win/raw?url=' + encodeURIComponent(fileUrl));
+      if (!r.ok) throw new Error('Download failed (' + r.status + ')');
+      blob = await r.blob();
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    setStatus('Download started: ' + name);
+  } catch (e) {
+    // Last resort: open the file in a new tab so the user can save it there.
+    window.open(fileUrl, '_blank', 'noopener');
+    setStatus('Direct download was blocked — the file opened in a new tab instead. Long-press / right-click it there to save it.');
+  } finally {
+    $('dl').disabled = false;
+  }
+}
+
+$('go').addEventListener('click', go);
+$('url').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+$('dl').addEventListener('click', downloadCurrent);
+</script>
+</body>
+</html>
