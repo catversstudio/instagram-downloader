@@ -89,12 +89,21 @@ function cleanUrl(s) {
   return s.replace(/\\\//g, '/').replace(/\\u0026/g, '&').replace(/&amp;/g, '&');
 }
 
-function findMedia(html) {
+function findMedia(rawHtml) {
+  // Instagram's embed page double-escapes URLs, e.g. https:\\/\\/scontent...
+  // with backslashes before every slash. Strip ALL backslashes first,
+  // otherwise no mp4 URL can ever match — this was the bug.
+  const html = rawHtml.replace(/\\/g, '').replace(/&amp;/g, '&').replace(/\\u0026/g, '&');
   // Video: look for a CDN mp4 URL inside the embed page.
   const mp4s = [];
-  const re = /https:\\?\/\\?\/[a-z0-9.-]*cdninstagram\.com[^"'\\\s]*?\.mp4[^"'\\\s]*/gi;
+  const re = /https:\/\/[a-z0-9.-]*cdninstagram\.com[^"'\\\s]*?\.mp4[^"'\\\s]*/gi;
   let m;
   while ((m = re.exec(html)) !== null) mp4s.push(cleanUrl(m[0]));
+  // Fallback: a bare scontent...mp4 URL without the https:// prefix.
+  if (!mp4s.length) {
+    const re2 = /[a-z0-9.-]*cdninstagram\.com\/[^"'\\\s]*?\.mp4[^"'\\\s]*/gi;
+    while ((m = re2.exec(html)) !== null) mp4s.push('https://' + cleanUrl(m[0]));
+  }
   // Prefer the longest (highest quality) mp4, de-duplicated.
   const uniq = [...new Set(mp4s)];
   uniq.sort((a, b) => b.length - a.length);
